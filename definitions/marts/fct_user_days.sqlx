@@ -1,0 +1,74 @@
+config {
+  type: "view",
+  description: "One row per install per day it used the app: how long, which screens, what it did. Retention and feature use are read from here. Days follow the export's reporting time zone.",
+  columns: {
+    day_number: "Days since the install first opened the app: 0 is the day of first open. Null when first open is unknown.",
+    country: "Where the install was that day (first located event of the day; from the IP address, approximate). Can differ from dim_users.country when someone travels.",
+    region: "Region that day, from the same event as country.",
+    city: "City that day, from the same event as country.",
+    minutes: "Time in the app that day (sum of engagement time).",
+    sessions: "Sessions started that day.",
+    saw_main_app: "Reached the app proper that day (Home, Visions, a vision or milestone, Friends, Profile), not only onboarding or the paywall.",
+    screens_home: "Views of /home.",
+    screens_visions: "Views of the visions list (/goals).",
+    screens_vision: "Views of one vision (/goals/:goalId).",
+    screens_milestone: "Views of one milestone (/kr/:krId).",
+    screens_friends: "Views of the Friends screens.",
+    screens_profile: "Views of Profile (/profile, /me, /you).",
+    screens_other: "Views of actions, milestones, scrapbook, completed and settings screens.",
+    actions_completed: "Actions ticked in the app (widget ticks are separate).",
+    widget_actions_completed: "Actions ticked on a home screen widget.",
+    check_ins: "Number milestones checked in.",
+    habits_created: "Habits created: actions marked as habits plus habit milestones."
+  },
+  assertions: {
+    uniqueKey: ["user_pseudo_id", "event_date"]
+  }
+}
+
+WITH days AS (
+  SELECT
+    user_pseudo_id,
+    event_date,
+    ANY_VALUE(platform) AS platform,
+    ARRAY_AGG(app_version IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS app_version,
+    ARRAY_AGG(IF(country IS NULL, NULL, STRUCT(country, region, city)) IGNORE NULLS
+              ORDER BY event_at LIMIT 1)[SAFE_OFFSET(0)] AS location,
+    ROUND(SUM(IFNULL(engagement_ms, 0)) / 60000, 1) AS minutes,
+    COUNTIF(event_name = 'session_start') AS sessions,
+    LOGICAL_OR(REGEXP_CONTAINS(screen, r'^/(home|goals|kr|friends|profile|me|you)')) AS saw_main_app,
+
+    COUNTIF(event_name = 'screen_view' AND screen = '/home') AS screens_home,
+    COUNTIF(event_name = 'screen_view' AND screen = '/goals') AS screens_visions,
+    COUNTIF(event_name = 'screen_view' AND screen = '/goals/:goalId') AS screens_vision,
+    COUNTIF(event_name = 'screen_view' AND screen = '/kr/:krId') AS screens_milestone,
+    COUNTIF(event_name = 'screen_view' AND STARTS_WITH(screen, '/friends')) AS screens_friends,
+    COUNTIF(event_name = 'screen_view' AND screen IN ('/profile', '/me', '/you')) AS screens_profile,
+    COUNTIF(event_name = 'screen_view' AND REGEXP_CONTAINS(screen, r'^/(actions|milestones|scrapbook|completed|settings)')) AS screens_other,
+
+    COUNTIF(event_name = 'vision_created') AS visions_created,
+    COUNTIF(event_name = 'milestone_created') AS milestones_created,
+    COUNTIF(event_name = 'action_created') AS actions_created,
+    COUNTIF((event_name = 'action_created' AND is_habit)
+         OR (event_name = 'milestone_created' AND measure = 'habit')) AS habits_created,
+    COUNTIF(event_name = 'action_completed') AS actions_completed,
+    COUNTIF(event_name = 'widget_action_completed') AS widget_actions_completed,
+    COUNTIF(event_name = 'check_in_recorded') AS check_ins,
+    COUNTIF(event_name = 'milestone_completed') AS milestones_completed,
+    COUNTIF(event_name = 'insights_tab_opened') AS insights_opens,
+    COUNTIF(event_name = 'widget_opened') AS widget_opens,
+    COUNTIF(event_name = 'paywall_viewed') AS paywall_views
+  FROM ${ref("int_events")}
+  GROUP BY user_pseudo_id, event_date
+)
+
+SELECT
+  days.user_pseudo_id,
+  days.event_date,
+  DATE_DIFF(days.event_date, users.first_open_date, DAY) AS day_number,
+  days.location.country AS country,
+  days.location.region AS region,
+  days.location.city AS city,
+  days.* EXCEPT (user_pseudo_id, event_date, location)
+FROM days
+LEFT JOIN ${ref("dim_users")} AS users USING (user_pseudo_id)

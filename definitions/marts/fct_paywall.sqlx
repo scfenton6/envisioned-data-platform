@@ -1,0 +1,77 @@
+config {
+  type: "view",
+  description: "One row per install that reached a paywall: its first paywall, the way in it took (the store's 7-day trial, 3 free days, or neither), what it did in the 24 hours after, and whether it went on to pay.",
+  columns: {
+    first_paywall_at: "First paywall_viewed.",
+    first_paywall_source: "Which paywall that was: paywall (the gate after onboarding), settings, resubscribe, day4, upgrade.",
+    three_days_offered: "The first paywall offered the 3 free days beside the trial (from 1.2.3).",
+    path: "trial: completed a store purchase (the 7-day trial) before taking any 3 free days; three_days: took the 3 free days; none: took neither.",
+    path_at: "When the path was taken. Null for none.",
+    minutes_24h: "Time in the app in the 24 hours from the first paywall.",
+    made_vision_24h: "Created a vision within 24 hours of the first paywall.",
+    made_milestone_24h: "Created a milestone within 24 hours.",
+    made_action_24h: "Created an action within 24 hours.",
+    came_back_after_1h: "Started a session more than an hour after the first paywall.",
+    is_payer: "Has paid (RevenueCat, from 2026-12-08)."
+  },
+  assertions: {
+    uniqueKey: ["user_pseudo_id"],
+    nonNull: ["user_pseudo_id", "first_paywall_at", "path"]
+  }
+}
+
+WITH first_paywall AS (
+  SELECT
+    user_pseudo_id,
+    ARRAY_AGG(STRUCT(event_at, source, three_days_offered) ORDER BY event_at LIMIT 1)[OFFSET(0)] AS fp
+  FROM ${ref("int_events")}
+  WHERE event_name = 'paywall_viewed'
+  GROUP BY user_pseudo_id
+),
+
+after AS (
+  SELECT
+    e.user_pseudo_id,
+    MIN(IF(e.event_name = 'three_days_started', e.event_at, NULL)) AS three_days_at,
+    MIN(IF(e.event_name = 'paywall_purchase_completed', e.event_at, NULL)) AS store_purchase_at,
+    ROUND(SUM(IF(e.event_at < TIMESTAMP_ADD(p.fp.event_at, INTERVAL 24 HOUR), IFNULL(e.engagement_ms, 0), 0)) / 60000, 1) AS minutes_24h,
+    COUNTIF(e.event_name = 'vision_created' AND e.event_at < TIMESTAMP_ADD(p.fp.event_at, INTERVAL 24 HOUR)) > 0 AS made_vision_24h,
+    COUNTIF(e.event_name = 'milestone_created' AND e.event_at < TIMESTAMP_ADD(p.fp.event_at, INTERVAL 24 HOUR)) > 0 AS made_milestone_24h,
+    COUNTIF(e.event_name = 'action_created' AND e.event_at < TIMESTAMP_ADD(p.fp.event_at, INTERVAL 24 HOUR)) > 0 AS made_action_24h,
+    COUNTIF(e.event_name = 'session_start' AND e.event_at > TIMESTAMP_ADD(p.fp.event_at, INTERVAL 1 HOUR)) > 0 AS came_back_after_1h
+  FROM first_paywall AS p
+  JOIN ${ref("int_events")} AS e
+    ON e.user_pseudo_id = p.user_pseudo_id
+   AND e.event_at >= p.fp.event_at
+  GROUP BY e.user_pseudo_id
+)
+
+SELECT
+  p.user_pseudo_id,
+  u.platform,
+  u.first_open_at,
+  p.fp.event_at AS first_paywall_at,
+  p.fp.source AS first_paywall_source,
+  p.fp.three_days_offered,
+  CASE
+    WHEN a.store_purchase_at IS NOT NULL
+     AND (a.three_days_at IS NULL OR a.store_purchase_at < a.three_days_at) THEN 'trial'
+    WHEN a.three_days_at IS NOT NULL THEN 'three_days'
+    ELSE 'none'
+  END AS path,
+  CASE
+    WHEN a.store_purchase_at IS NOT NULL
+     AND (a.three_days_at IS NULL OR a.store_purchase_at < a.three_days_at) THEN a.store_purchase_at
+    ELSE a.three_days_at
+  END AS path_at,
+  a.minutes_24h,
+  a.made_vision_24h,
+  a.made_milestone_24h,
+  a.made_action_24h,
+  a.came_back_after_1h,
+  u.trial_started_at,
+  u.first_paid_at,
+  u.is_payer
+FROM first_paywall AS p
+JOIN after AS a USING (user_pseudo_id)
+JOIN ${ref("dim_users")} AS u USING (user_pseudo_id)

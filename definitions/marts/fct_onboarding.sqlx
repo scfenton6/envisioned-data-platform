@@ -1,0 +1,62 @@
+config {
+  type: "view",
+  description: "One row per install that started onboarding: how far it got, whether it finished, and how long it took. The funnel by step is a count of furthest_step_index. Onboarding steps are logged from app 1.2.2; installs on older builds aren't here.",
+  columns: {
+    started_at: "First onboarding screen.",
+    furthest_step_index: "The furthest screen reached, by its place in the flow (1 polaroid, 2 vision_text, 3 example_picker, 4 journey, 5 features_preview, 6 social_proof, 7 ready_to_start).",
+    furthest_step: "That screen's name.",
+    skipped_intro: "Went past the intro without seeing screen 2 (vision_text): skipping is allowed, so a missing step 2 isn't a drop-off.",
+    example_template: "The example vision picked on the example screen.",
+    completed_at: "First onboarding_completed. Null if they never finished.",
+    seconds_to_complete: "From the first screen to completing onboarding.",
+    reached_paywall: "Saw a paywall after starting onboarding."
+  },
+  assertions: {
+    uniqueKey: ["user_pseudo_id"],
+    nonNull: ["user_pseudo_id", "started_at", "furthest_step_index"]
+  }
+}
+
+WITH steps AS (
+  SELECT
+    user_pseudo_id,
+    MIN(event_at) AS started_at,
+    MAX(step_index) AS furthest_step_index,
+    ARRAY_AGG(step ORDER BY step_index DESC, event_at DESC LIMIT 1)[OFFSET(0)] AS furthest_step,
+    LOGICAL_OR(step_index = 2) AS saw_intro_text
+  FROM ${ref("int_events")}
+  WHERE event_name = 'onboarding_step_viewed'
+    AND step_index IS NOT NULL
+  GROUP BY user_pseudo_id
+),
+
+after AS (
+  SELECT
+    e.user_pseudo_id,
+    MIN(IF(e.event_name = 'onboarding_completed', e.event_at, NULL)) AS completed_at,
+    LOGICAL_OR(e.event_name = 'paywall_viewed') AS reached_paywall,
+    ARRAY_AGG(IF(e.event_name = 'onboarding_example_picked', e.template, NULL) IGNORE NULLS
+              ORDER BY e.event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS example_template
+  FROM steps AS s
+  JOIN ${ref("int_events")} AS e
+    ON e.user_pseudo_id = s.user_pseudo_id
+   AND e.event_at >= s.started_at
+  GROUP BY e.user_pseudo_id
+)
+
+SELECT
+  s.user_pseudo_id,
+  u.platform,
+  u.country,
+  s.started_at,
+  s.furthest_step_index,
+  s.furthest_step,
+  NOT s.saw_intro_text AND s.furthest_step_index >= 3 AS skipped_intro,
+  a.example_template,
+  a.completed_at,
+  a.completed_at IS NOT NULL AS is_completed,
+  TIMESTAMP_DIFF(a.completed_at, s.started_at, SECOND) AS seconds_to_complete,
+  IFNULL(a.reached_paywall, FALSE) AS reached_paywall
+FROM steps AS s
+LEFT JOIN after AS a USING (user_pseudo_id)
+LEFT JOIN ${ref("dim_users")} AS u USING (user_pseudo_id)

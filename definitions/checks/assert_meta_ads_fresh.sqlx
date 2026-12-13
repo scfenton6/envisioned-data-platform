@@ -1,0 +1,10 @@
+config {
+  type: "assertion",
+  description: "Fails when no Meta Ads load has arrived for 3 days: the transfer stopped, most likely because its token was revoked or the system user lost access to the ad account. It may also fire when no ads have run for 3 days, if Meta then returns no rows: when ads are paused for a while, that's expected."
+}
+
+SELECT
+  MAX(_PARTITIONTIME) AS latest_load
+FROM ${ref("AdInsights")}
+HAVING MAX(_PARTITIONTIME) IS NULL
+    OR MAX(_PARTITIONTIME) < TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL 3 DAY))

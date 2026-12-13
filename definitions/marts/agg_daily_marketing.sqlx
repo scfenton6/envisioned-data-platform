@@ -1,0 +1,51 @@
+config {
+  type: "view",
+  description: "Meta ad spend next to what the app saw that day, across platforms: cost per install, per trial, per payer. A day-level comparison, not attribution: Meta doesn't say which installs came from which ad, so the cost per X divides the day's spend by everything that day, ads or not. Meta days follow the ad account's time zone, app days the export's.",
+  columns: {
+    spend: "Meta spend that day, in `currency`.",
+    cost_per_install: "spend / installs.",
+    cost_per_trial: "spend / (took_trial + took_three_days): people who took either way in.",
+    cost_per_first_payment: "spend / first_payments."
+  },
+  assertions: {
+    uniqueKey: ["date"]
+  }
+}
+
+WITH ads AS (
+  SELECT
+    ad_date AS date,
+    ANY_VALUE(currency) AS currency,
+    SUM(spend) AS spend,
+    SUM(impressions) AS impressions,
+    SUM(link_clicks) AS link_clicks
+  FROM ${ref("stg_meta__ad_insights")}
+  GROUP BY ad_date
+),
+
+app AS (
+  SELECT
+    event_date AS date,
+    SUM(installs) AS installs,
+    SUM(took_trial) AS took_trial,
+    SUM(took_three_days) AS took_three_days,
+    SUM(first_payments) AS first_payments
+  FROM ${ref("agg_daily_kpis")}
+  GROUP BY event_date
+)
+
+SELECT
+  ads.date,
+  ads.currency,
+  ads.spend,
+  ads.impressions,
+  ads.link_clicks,
+  IFNULL(app.installs, 0) AS installs,
+  IFNULL(app.took_trial, 0) AS took_trial,
+  IFNULL(app.took_three_days, 0) AS took_three_days,
+  IFNULL(app.first_payments, 0) AS first_payments,
+  ROUND(SAFE_DIVIDE(ads.spend, app.installs), 2) AS cost_per_install,
+  ROUND(SAFE_DIVIDE(ads.spend, app.took_trial + app.took_three_days), 2) AS cost_per_trial,
+  ROUND(SAFE_DIVIDE(ads.spend, app.first_payments), 2) AS cost_per_first_payment
+FROM ads
+LEFT JOIN app USING (date)

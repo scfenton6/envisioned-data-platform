@@ -1,0 +1,11 @@
+config {
+  type: "assertion",
+  description: "Fails when the Analytics export has stopped: no daily table for any of the last 3 days. A daily table normally lands within a day, so this allows one late day before it fires."
+}
+
+SELECT
+  MAX(event_date) AS latest_daily_table
+FROM ${ref("stg_ga4__events")}
+WHERE NOT is_intraday
+HAVING MAX(event_date) IS NULL
+    OR MAX(event_date) < DATE_SUB(CURRENT_DATE(), INTERVAL 3 DAY)

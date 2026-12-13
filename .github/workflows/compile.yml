@@ -1,0 +1,20 @@
+# Compiles the Dataform project on every pull request and push to main, so a
+# broken ref, a missing include or a bad config fails here instead of in the
+# daily run. Needs no Google Cloud credentials: compiling never touches
+# BigQuery.
+name: compile
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx --yes @dataform/cli@3.2.1 compile

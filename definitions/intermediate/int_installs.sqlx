@@ -1,0 +1,24 @@
+config {
+  type: "view",
+  description: "One row per install that has logged anything from the app, and whether it's a developer's. Every model past staging drops the developer installs through this one, so the rule lives in one place.",
+  columns: {
+    is_dev_build: "Ran a build that didn't come from a store (manual_install: put on the phone from the IDE). Its store installs are separate user_pseudo_ids.",
+    is_test_device: "A developer's own phone that installs from the store (test_device_models in workflow_settings.yaml).",
+    is_internal: "Left out of every model past staging."
+  },
+  assertions: {
+    uniqueKey: ["user_pseudo_id"]
+  }
+}
+
+SELECT
+  user_pseudo_id,
+  ANY_VALUE(platform) AS platform,
+  LOGICAL_OR(install_source NOT IN (${settings.storeInstallSources})) AS is_dev_build,
+  LOGICAL_OR(IFNULL(device_model IN (${settings.testDeviceModels}), FALSE)) AS is_test_device,
+  LOGICAL_OR(install_source NOT IN (${settings.storeInstallSources}))
+    OR LOGICAL_OR(IFNULL(device_model IN (${settings.testDeviceModels}), FALSE)) AS is_internal
+FROM ${ref("stg_ga4__events")}
+WHERE NOT is_server_event
+  AND user_pseudo_id IS NOT NULL
+GROUP BY user_pseudo_id

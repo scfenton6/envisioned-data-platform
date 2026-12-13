@@ -1,0 +1,10 @@
+config {
+  type: "view",
+  description: "What real people did in the app: the app's own events (not RevenueCat's) from store installs, developer installs left out. Behaviour models read this, never stg_ga4__events."
+}
+
+SELECT e.*
+FROM ${ref("stg_ga4__events")} AS e
+JOIN ${ref("int_installs")} AS i USING (user_pseudo_id)
+WHERE NOT e.is_server_event
+  AND NOT i.is_internal

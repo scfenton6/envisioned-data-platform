@@ -1,0 +1,99 @@
+config {
+  type: "view",
+  description: "One row per install of a real user: when they arrived, how far they got (onboarding, paywall, way in) and whether they pay. The grain is the install (user_pseudo_id), because builds before 1.2.3 never log the account; user_id is filled in where a later build has. Only installs seen in the export (from 2026-11-29).",
+  columns: {
+    user_pseudo_id: "The install.",
+    user_id: "The account (Firebase uid) it was last signed in to; null for builds before 1.2.3.",
+    country: "Where the install was first seen (from the IP address, approximate). Country, region and city come from the same event.",
+    region: "Region (state, province) where the install was first seen.",
+    city: "City where the install was first seen.",
+    first_open_at: "First opened the app. Can predate the export.",
+    first_open_date: "Day of the first open in the export's reporting time zone (the date of the first_open event), so it lines up with event_date everywhere. For installs older than the export, the UTC date of first_open_at.",
+    first_seen_at: "First event in the export.",
+    last_seen_at: "Last event logged by the app.",
+    active_days: "Days with at least one app event.",
+    first_version: "App version of the first event in the export.",
+    latest_version: "App version of the last event.",
+    first_campaign: "The campaign that brought the install, as Analytics attributes it (first touch).",
+    entry_path: "trial or three_days: the way in they took after onboarding (from 1.2.3).",
+    onboarding_completed_at: "First onboarding_completed.",
+    first_paywall_at: "First paywall_viewed.",
+    three_days_started_at: "Took the 3 free days.",
+    store_purchase_at: "First purchase completed on the paywall, as the app saw it: usually the start of the store's free trial.",
+    trial_started_at: "First trial start, as RevenueCat reports it (from 2026-12-08).",
+    first_paid_at: "First payment (trial conversion or direct purchase), as RevenueCat reports it (from 2026-12-08).",
+    is_payer: "Has paid at least once since 2026-12-08. Payers from before then aren't known here.",
+    last_cancelled_at: "Latest time auto-renew was turned off.",
+    widgets_installed: "Home screen widgets on the phone at the last report.",
+    days_since_last_seen: "Whole days since the app last logged anything, as of the time the model is read.",
+    is_churned: "Hasn't opened the app for churn_days (workflow_settings.yaml, 14) or more.",
+    subscription_status: "Status of the install's latest subscription (fct_subscriptions): trial, active, cancelled, expired. Null when no subscription event is known (none since 2026-12-08)."
+  },
+  assertions: {
+    uniqueKey: ["user_pseudo_id"],
+    nonNull: ["user_pseudo_id", "platform", "first_seen_at"]
+  }
+}
+
+WITH app AS (
+  SELECT
+    user_pseudo_id,
+    ARRAY_AGG(user_id IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS user_id,
+    ANY_VALUE(platform) AS platform,
+    ARRAY_AGG(IF(country IS NULL, NULL, STRUCT(country, region, city)) IGNORE NULLS
+              ORDER BY event_at LIMIT 1)[SAFE_OFFSET(0)] AS first_location,
+    ARRAY_AGG(device_language IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS device_language,
+    MIN(first_open_at) AS first_open_at,
+    COALESCE(MIN(IF(event_name = 'first_open', event_date, NULL)), DATE(MIN(first_open_at))) AS first_open_date,
+    MIN(event_at) AS first_seen_at,
+    MAX(event_at) AS last_seen_at,
+    COUNT(DISTINCT event_date) AS active_days,
+    ARRAY_AGG(app_version IGNORE NULLS ORDER BY event_at LIMIT 1)[SAFE_OFFSET(0)] AS first_version,
+    ARRAY_AGG(app_version IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS latest_version,
+    ARRAY_AGG(first_campaign IGNORE NULLS ORDER BY event_at LIMIT 1)[SAFE_OFFSET(0)] AS first_campaign,
+    ARRAY_AGG(entry_path IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS entry_path,
+    LOGICAL_OR(came_via_invite) AS came_via_invite,
+    MIN(IF(event_name = 'onboarding_completed', event_at, NULL)) AS onboarding_completed_at,
+    MIN(IF(event_name = 'paywall_viewed', event_at, NULL)) AS first_paywall_at,
+    MIN(IF(event_name = 'three_days_started', event_at, NULL)) AS three_days_started_at,
+    MIN(IF(event_name = 'paywall_purchase_completed', event_at, NULL)) AS store_purchase_at,
+    ARRAY_AGG(widgets_installed IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS widgets_installed
+  FROM ${ref("int_events")}
+  GROUP BY user_pseudo_id
+),
+
+latest_subscription AS (
+  SELECT user_pseudo_id, status
+  FROM ${ref("fct_subscriptions")}
+  WHERE user_pseudo_id IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY user_pseudo_id
+    ORDER BY COALESCE(last_payment_at, trial_started_at, cancelled_at, expired_at) DESC
+  ) = 1
+),
+
+payments AS (
+  SELECT
+    user_pseudo_id,
+    MIN(IF(event_name = 'rc_trial_start', event_at, NULL)) AS trial_started_at,
+    MIN(IF(is_first_payment, event_at, NULL)) AS first_paid_at,
+    MAX(IF(event_name = 'rc_cancellation', event_at, NULL)) AS last_cancelled_at
+  FROM ${ref("fct_payments")}
+  GROUP BY user_pseudo_id
+)
+
+SELECT
+  app.* EXCEPT (first_location),
+  app.first_location.country AS country,
+  app.first_location.region AS region,
+  app.first_location.city AS city,
+  payments.trial_started_at,
+  payments.first_paid_at,
+  payments.first_paid_at IS NOT NULL AS is_payer,
+  payments.last_cancelled_at,
+  DATE_DIFF(CURRENT_DATE(), DATE(app.last_seen_at), DAY) AS days_since_last_seen,
+  DATE_DIFF(CURRENT_DATE(), DATE(app.last_seen_at), DAY) >= ${settings.churnDays} AS is_churned,
+  latest_subscription.status AS subscription_status
+FROM app
+LEFT JOIN payments USING (user_pseudo_id)
+LEFT JOIN latest_subscription USING (user_pseudo_id)

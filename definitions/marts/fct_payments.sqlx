@@ -1,0 +1,17 @@
+config {
+  type: "view",
+  description: "Subscription events of real users, one row per RevenueCat event: trial starts, payments, cancellations, expirations. Developer installs left out. An install with no app events in the export (say, a renewal for someone who stopped opening the app) is kept: it can't be a developer's build, which always logs from the app. Begins 2026-12-08.",
+  columns: {
+    is_first_payment: "A purchase that isn't a renewal: a trial conversion or a direct purchase."
+  },
+  assertions: {
+    uniqueKey: ["rc_event_id"]
+  }
+}
+
+SELECT
+  p.*,
+  p.event_name = 'purchase' AND NOT p.is_renewal AS is_first_payment
+FROM ${ref("stg_revenuecat__events")} AS p
+LEFT JOIN ${ref("int_installs")} AS i USING (user_pseudo_id)
+WHERE NOT IFNULL(i.is_internal, FALSE)

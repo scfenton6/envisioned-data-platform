@@ -1,0 +1,79 @@
+config {
+  type: "view",
+  description: "One row per store subscription (the store's original transaction): how it started, whether a trial converted, renewals, cancellation and its status now. Built from RevenueCat events, which begin on 2026-12-08: a subscription that started earlier is here only if it had an event since, and its start is then unknown (started_in_data is false). Status is as of the time the model is read.",
+  columns: {
+    subscription_id: "The store's original transaction id: the same for a subscription's trial, first payment and every renewal.",
+    started_in_data: "Its first trial or payment is in the data. False for subscriptions that started before 2026-12-08: their start, trial and conversion are unknown.",
+    started_with_trial: "Began as a free trial.",
+    trial_started_at: "Free trial began.",
+    converted_at: "First payment: the trial converting, or a direct purchase.",
+    renewals: "Renewal payments so far.",
+    revenue_usd: "Sum of payments in USD, before store fees.",
+    cancelled_at: "Latest time auto-renew was turned off. The user keeps access until expires_at.",
+    cancel_reason: "UNSUBSCRIBE (the user), BILLING_ERROR, ...",
+    expired_at: "Access ended (RevenueCat's expiration event).",
+    expires_at: "End of the current period, from the latest event.",
+    status: "Now: trial (in a free trial, will renew), active (paying, will renew), cancelled (auto-renew off, access until expires_at: the early warning), expired (no access: churned)."
+  },
+  assertions: {
+    uniqueKey: ["subscription_id"],
+    nonNull: ["subscription_id", "status"]
+  }
+}
+
+WITH subs AS (
+  SELECT
+    original_transaction_id AS subscription_id,
+    ARRAY_AGG(user_pseudo_id IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS user_pseudo_id,
+    ARRAY_AGG(user_id IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS user_id,
+    ANY_VALUE(platform) AS platform,
+    ANY_VALUE(store) AS store,
+    ARRAY_AGG(product_id IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS product_id,
+    ARRAY_AGG(offer_code IGNORE NULLS ORDER BY event_at LIMIT 1)[SAFE_OFFSET(0)] AS offer_code,
+    MIN(event_at) AS first_event_at,
+    MIN(IF(event_name = 'rc_trial_start', event_at, NULL)) AS trial_started_at,
+    MIN(IF(is_first_payment, event_at, NULL)) AS converted_at,
+    COUNTIF(event_name = 'purchase' AND is_renewal) AS renewals,
+    MAX(IF(event_name = 'purchase', event_at, NULL)) AS last_payment_at,
+    ROUND(SUM(IF(event_name = 'purchase' AND currency = 'USD', revenue, 0)), 2) AS revenue_usd,
+    MAX(IF(event_name = 'rc_cancellation', event_at, NULL)) AS cancelled_at,
+    ARRAY_AGG(cancel_reason IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS cancel_reason,
+    MAX(IF(event_name = 'rc_expiration', event_at, NULL)) AS expired_at,
+    ARRAY_AGG(expires_at IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS expires_at,
+    ARRAY_AGG(period_type IGNORE NULLS ORDER BY event_at DESC LIMIT 1)[SAFE_OFFSET(0)] AS latest_period_type,
+    -- The latest trial start or payment: a cancellation or expiration after
+    -- it decides the status; one before it was undone by a resubscribe.
+    MAX(IF(event_name IN ('rc_trial_start', 'purchase'), event_at, NULL)) AS last_start_or_payment_at
+  FROM ${ref("fct_payments")}
+  WHERE original_transaction_id IS NOT NULL
+  GROUP BY original_transaction_id
+)
+
+SELECT
+  subscription_id,
+  user_pseudo_id,
+  user_id,
+  platform,
+  store,
+  product_id,
+  offer_code,
+  trial_started_at IS NOT NULL OR converted_at IS NOT NULL AS started_in_data,
+  trial_started_at IS NOT NULL AS started_with_trial,
+  trial_started_at,
+  converted_at,
+  renewals,
+  last_payment_at,
+  revenue_usd,
+  cancelled_at,
+  cancel_reason,
+  expired_at,
+  expires_at,
+  CASE
+    WHEN (expired_at IS NOT NULL AND expired_at >= IFNULL(last_start_or_payment_at, expired_at))
+      OR expires_at < CURRENT_TIMESTAMP() THEN 'expired'
+    WHEN cancelled_at IS NOT NULL
+     AND cancelled_at >= IFNULL(last_start_or_payment_at, cancelled_at) THEN 'cancelled'
+    WHEN latest_period_type = 'TRIAL' AND converted_at IS NULL THEN 'trial'
+    ELSE 'active'
+  END AS status
+FROM subs

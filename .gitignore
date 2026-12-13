@@ -1,0 +1,15 @@
+# IDE
+.idea/
+
+# Dataform
+.df-credentials.json
+node_modules/
+
+# Keys and local config: never committed
+*.key.json
+*-key.json
+.env
+
+# Query output holds user ids and business numbers: never committed
+out/
+*.csv

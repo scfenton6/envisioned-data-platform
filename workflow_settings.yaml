@@ -1,0 +1,25 @@
+# Where the models are built, and the settings every model reads.
+#
+# The project and dataset ids are not secrets (the project id ships inside
+# every app build); they live here so no model hardcodes them.
+
+defaultProject: goal-tracker-app-b8f61
+defaultLocation: EU
+defaultDataset: analytics_models
+defaultAssertionDataset: analytics_checks
+dataformCoreVersion: 3.2.1
+
+vars:
+  # The Google Analytics export (Firebase links one dataset per property).
+  ga4_dataset: analytics_538345693
+  # Meta Ads, loaded daily by the BigQuery Data Transfer Service.
+  meta_ads_dataset: meta_ads
+  # Install sources of store builds. Anything else (manual_install: builds
+  # put on a phone from the IDE) is a developer's install.
+  store_install_sources: iTunes,com.android.vending
+  # Developer test phones that install from the store, so the source alone
+  # doesn't catch them.
+  test_device_models: IN2025
+  # Days without opening the app after which a user counts as churned. A
+  # goals app is often opened weekly, so a week alone isn't a signal.
+  churn_days: "14"

@@ -1,0 +1,42 @@
+config {
+  type: "view",
+  description: "Meta ad delivery, one row per ad, day and region, as of the latest load. Meta revises recent days for a while after they end; each daily load re-fetches them, and only the newest load of a day is kept here.",
+  columns: {
+    ad_date: "The day the ads ran, in the ad account's time zone.",
+    region: "Region (state or province) the impressions were in.",
+    currency: "The ad account's currency; spend is in it.",
+    spend: "Amount spent.",
+    link_clicks: "Clicks on the ad's link (for app ads: to the store page).",
+    loaded_at: "When the transfer loaded this row (its partition)."
+  },
+  assertions: {
+    uniqueKey: ["ad_date", "ad_id", "region"],
+    nonNull: ["ad_date", "ad_id", "spend"]
+  }
+}
+
+SELECT
+  DateStart AS ad_date,
+  AdAccountId AS ad_account_id,
+  CampaignId AS campaign_id,
+  CampaignName AS campaign_name,
+  AdSetId AS ad_set_id,
+  AdSetName AS ad_set_name,
+  AdId AS ad_id,
+  AdName AS ad_name,
+  Objective AS objective,
+  Region AS region,
+  AccountCurrency AS currency,
+  CAST(Spend AS NUMERIC) AS spend,
+  CAST(Impressions AS INT64) AS impressions,
+  CAST(Reach AS INT64) AS reach,
+  CAST(Clicks AS INT64) AS clicks,
+  CAST(InlineLinkClicks AS INT64) AS link_clicks,
+  _PARTITIONTIME AS loaded_at
+FROM ${ref("AdInsights")}
+WHERE Level = 'ad'
+  AND TimeIncrement = '1'
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY DateStart, AdId, Region
+  ORDER BY _PARTITIONTIME DESC
+) = 1

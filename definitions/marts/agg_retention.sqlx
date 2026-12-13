@@ -1,0 +1,64 @@
+config {
+  type: "view",
+  description: "Retention by install week: of the installs that first opened the app in a week, how many used it again N days after their first open, for N from 0 to 30. One row per install week, platform and day number. Each day number counts only the installs that have already lived through that day (eligible_users), so a young cohort shows its early days at once instead of being undercounted. Read it as the classic retention triangle. Only installs first opened since the export began (2026-11-29): earlier ones have no data for their first days.",
+  columns: {
+    cohort_week: "Monday of the week the installs first opened the app.",
+    day_number: "Days after the first open: 0 is the day of first open.",
+    cohort_size: "Installs that first opened the app that week.",
+    eligible_users: "Of those, installs whose day number N is already over: the base of the rate.",
+    active_users: "Of the eligible installs, how many used the app on day N.",
+    retention: "active_users / eligible_users."
+  },
+  assertions: {
+    uniqueKey: ["cohort_week", "platform", "day_number"],
+    // Everyone uses the app on the day they install it: anything else means
+    // first-open dates and event dates are on different calendars.
+    rowConditions: ["day_number != 0 OR active_users = eligible_users"]
+  }
+}
+
+WITH export_start AS (
+  SELECT MIN(event_date) AS first_day FROM ${ref("stg_ga4__events")} WHERE NOT is_intraday
+),
+
+cohorts AS (
+  SELECT
+    u.user_pseudo_id,
+    u.platform,
+    u.first_open_date,
+    DATE_TRUNC(u.first_open_date, WEEK(MONDAY)) AS cohort_week
+  FROM ${ref("dim_users")} AS u
+  CROSS JOIN export_start
+  WHERE u.first_open_date >= export_start.first_day
+),
+
+-- Every install with every day number it has already lived through (today
+-- is still going, so it doesn't count).
+eligible AS (
+  SELECT c.*, day_number
+  FROM cohorts AS c
+  CROSS JOIN UNNEST(GENERATE_ARRAY(0, 30)) AS day_number
+  WHERE DATE_ADD(c.first_open_date, INTERVAL day_number DAY) < CURRENT_DATE()
+),
+
+active AS (
+  SELECT DISTINCT user_pseudo_id, day_number
+  FROM ${ref("fct_user_days")}
+  WHERE day_number BETWEEN 0 AND 30
+)
+
+SELECT
+  e.cohort_week,
+  e.platform,
+  e.day_number,
+  ANY_VALUE(sizes.cohort_size) AS cohort_size,
+  COUNT(*) AS eligible_users,
+  COUNT(a.user_pseudo_id) AS active_users,
+  ROUND(SAFE_DIVIDE(COUNT(a.user_pseudo_id), COUNT(*)), 3) AS retention
+FROM eligible AS e
+LEFT JOIN active AS a USING (user_pseudo_id, day_number)
+JOIN (
+  SELECT cohort_week, platform, COUNT(*) AS cohort_size
+  FROM cohorts GROUP BY cohort_week, platform
+) AS sizes USING (cohort_week, platform)
+GROUP BY e.cohort_week, e.platform, e.day_number

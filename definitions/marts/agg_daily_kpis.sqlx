@@ -1,0 +1,109 @@
+config {
+  type: "view",
+  description: "The funnel per day, platform and country: new installs, how many got through onboarding and to the paywall, which way in they took, trials, payments, and active users. Each funnel step counts people on the day they first reached it, so a day's row is what happened that day, not a cohort. Days follow the export's reporting time zone. Country is where each person was first seen (dim_users.country), so all of one person's steps count under one country; null when unknown.",
+  columns: {
+    installs: "Installs that first opened the app that day (first_open).",
+    onboarded: "Completed onboarding for the first time.",
+    paywall_reached: "Saw a paywall for the first time.",
+    took_trial: "Completed a store purchase on the paywall for the first time (the 7-day trial, as the app saw it).",
+    took_three_days: "Took the 3 free days.",
+    trial_starts: "Free trials started, as RevenueCat reports them (from 2026-12-08).",
+    first_payments: "First payments: trial conversions and direct purchases (RevenueCat, from 2026-12-08).",
+    renewals: "Renewal payments.",
+    revenue_usd: "Revenue from all payments, in USD as RevenueCat reports it, before store fees.",
+    active_users: "Installs that used the app that day.",
+    main_app_users: "Installs that reached the app proper (past onboarding and the paywall) that day."
+  },
+  assertions: {
+    uniqueKey: ["event_date", "platform", "country"]
+  }
+}
+
+WITH users AS (
+  SELECT user_pseudo_id, country FROM ${ref("dim_users")}
+),
+
+firsts AS (
+  SELECT
+    user_pseudo_id,
+    ANY_VALUE(platform) AS platform,
+    event_name,
+    MIN(event_date) AS first_date
+  FROM ${ref("int_events")}
+  WHERE event_name IN ('first_open', 'onboarding_completed', 'paywall_viewed',
+                       'paywall_purchase_completed', 'three_days_started')
+  GROUP BY user_pseudo_id, event_name
+),
+
+funnel AS (
+  SELECT
+    first_date AS event_date,
+    platform,
+    users.country,
+    COUNTIF(event_name = 'first_open') AS installs,
+    COUNTIF(event_name = 'onboarding_completed') AS onboarded,
+    COUNTIF(event_name = 'paywall_viewed') AS paywall_reached,
+    COUNTIF(event_name = 'paywall_purchase_completed') AS took_trial,
+    COUNTIF(event_name = 'three_days_started') AS took_three_days
+  FROM firsts
+  LEFT JOIN users USING (user_pseudo_id)
+  GROUP BY event_date, platform, country
+),
+
+payments AS (
+  SELECT
+    event_date,
+    platform,
+    users.country,
+    COUNTIF(event_name = 'rc_trial_start') AS trial_starts,
+    COUNTIF(is_first_payment) AS first_payments,
+    COUNTIF(event_name = 'purchase' AND is_renewal) AS renewals,
+    ROUND(SUM(IF(event_name = 'purchase' AND currency = 'USD', revenue, 0)), 2) AS revenue_usd
+  FROM ${ref("fct_payments")}
+  LEFT JOIN users USING (user_pseudo_id)
+  GROUP BY event_date, platform, country
+),
+
+activity AS (
+  SELECT
+    event_date,
+    platform,
+    users.country,
+    COUNT(*) AS active_users,
+    COUNTIF(saw_main_app) AS main_app_users
+  FROM ${ref("fct_user_days")} AS d
+  LEFT JOIN users USING (user_pseudo_id)
+  GROUP BY d.event_date, d.platform, users.country
+),
+
+grid AS (
+  SELECT event_date, platform, country FROM funnel
+  UNION DISTINCT SELECT event_date, platform, country FROM payments
+  UNION DISTINCT SELECT event_date, platform, country FROM activity
+)
+
+SELECT
+  grid.event_date,
+  grid.platform,
+  grid.country,
+  IFNULL(funnel.installs, 0) AS installs,
+  IFNULL(funnel.onboarded, 0) AS onboarded,
+  IFNULL(funnel.paywall_reached, 0) AS paywall_reached,
+  IFNULL(funnel.took_trial, 0) AS took_trial,
+  IFNULL(funnel.took_three_days, 0) AS took_three_days,
+  IFNULL(payments.trial_starts, 0) AS trial_starts,
+  IFNULL(payments.first_payments, 0) AS first_payments,
+  IFNULL(payments.renewals, 0) AS renewals,
+  IFNULL(payments.revenue_usd, 0) AS revenue_usd,
+  IFNULL(activity.active_users, 0) AS active_users,
+  IFNULL(activity.main_app_users, 0) AS main_app_users
+FROM grid
+LEFT JOIN funnel
+  ON funnel.event_date = grid.event_date AND funnel.platform = grid.platform
+ AND funnel.country IS NOT DISTINCT FROM grid.country
+LEFT JOIN payments
+  ON payments.event_date = grid.event_date AND payments.platform = grid.platform
+ AND payments.country IS NOT DISTINCT FROM grid.country
+LEFT JOIN activity
+  ON activity.event_date = grid.event_date AND activity.platform = grid.platform
+ AND activity.country IS NOT DISTINCT FROM grid.country

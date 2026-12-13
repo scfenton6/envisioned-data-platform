@@ -1,0 +1,54 @@
+config {
+  type: "view",
+  description: "One row per RevenueCat subscription event in production: trial starts, purchases (first payments, trial conversions and renewals), cancellations and expirations. RevenueCat sends these into the Analytics export through its Firebase integration, so they are a slice of stg_ga4__events. Sandbox (test purchase) events are left out. They begin on 2026-12-08: earlier payments are not in the data.",
+  columns: {
+    rc_event_id: "RevenueCat's id for the event. Unique.",
+    user_pseudo_id: "The install, as linked by the app (Analytics' app instance id).",
+    user_id: "The account (Firebase uid), which is also the RevenueCat app user id.",
+    store: "APP_STORE or PLAY_STORE.",
+    product_id: "The store product, e.g. envisioned_yearly. Play adds the base plan (envisioned_yearly:yearly).",
+    period_type: "TRIAL, INTRO or NORMAL: the period the event belongs to.",
+    is_trial_conversion: "purchase: the first payment after a free trial.",
+    is_renewal: "purchase: a renewal, not a first payment.",
+    offer_code: "The offer code's reference name (the coupon parameter), when one was used.",
+    presented_offering_id: "The RevenueCat offering shown when the subscription started.",
+    revenue: "purchase: the price paid, in `currency`, before store fees.",
+    purchased_at: "When the period began.",
+    expires_at: "When the period ends.",
+    cancel_reason: "rc_cancellation: why auto-renew was turned off (UNSUBSCRIBE, BILLING_ERROR, ...).",
+    expiration_reason: "rc_expiration: why access ended."
+  },
+  assertions: {
+    uniqueKey: ["rc_event_id"],
+    nonNull: ["rc_event_id", "event_at", "event_name"]
+  }
+}
+
+SELECT
+  ${ga4.any("event_id")} AS rc_event_id,
+  event_date,
+  event_at,
+  event_name,
+  user_pseudo_id,
+  user_id,
+  ${ga4.any("original_app_user_id")} AS original_app_user_id,
+  platform,
+  ${ga4.any("affiliation")} AS store,
+  ${ga4.any("product_id")} AS product_id,
+  ${ga4.any("period_type")} AS period_type,
+  ${ga4.any("is_trial_conversion")} = '1' AS is_trial_conversion,
+  ${ga4.any("is_renewal")} = '1' AS is_renewal,
+  NULLIF(${ga4.any("coupon")}, '') AS offer_code,
+  NULLIF(${ga4.any("presented_offering_id")}, '') AS presented_offering_id,
+  ${ga4.any("currency")} AS currency,
+  IF(event_name = 'purchase', ${ga4.num("value")}, NULL) AS revenue,
+  TIMESTAMP_MICROS(${ga4.int("purchased_at")}) AS purchased_at,
+  TIMESTAMP_MICROS(${ga4.int("expiration_at")}) AS expires_at,
+  ${ga4.any("cancel_reason")} AS cancel_reason,
+  ${ga4.any("expiration_reason")} AS expiration_reason,
+  ${ga4.any("transaction_id")} AS transaction_id,
+  ${ga4.any("original_transaction_id")} AS original_transaction_id
+FROM ${ref("stg_ga4__events")}
+WHERE is_server_event
+  AND (STARTS_WITH(event_name, 'rc_') OR event_name = 'purchase')
+  AND ${ga4.any("environment")} = 'PRODUCTION'

@@ -1,0 +1,103 @@
+config {
+  type: "view",
+  description: "One row per event from the iOS and Android apps, with the parameters the models use as columns. Daily tables, plus the intraday table for any day whose daily table hasn't landed yet. Web events are left out. Nothing is filtered on who sent an event: developer installs are flagged in int_installs and dropped from there on.",
+  columns: {
+    event_date: "Day of the event, in the property's reporting time zone (as the export dates it).",
+    event_at: "When the event happened (UTC).",
+    event_name: "The event's name; every name is listed in includes/tracking_plan.js.",
+    user_pseudo_id: "The install: Analytics' id for one app install. Grain of most models.",
+    user_id: "The account (Firebase uid) the install was signed in to. Set from app 1.2.3 on; null before.",
+    is_server_event: "Sent by RevenueCat's servers, not the app. Such events carry no install source.",
+    install_source: "Where the build came from: iTunes, com.android.vending or manual_install (a developer build).",
+    country: "Country of the event, from the IP address: approximate (VPNs and iCloud Private Relay move it). Null when unknown.",
+    region: "Region (state, province) of the event, from the IP address. Null when unknown.",
+    city: "City of the event, from the IP address. Null when unknown.",
+    is_intraday: "Read from today's intraday table, which the daily table replaces once it lands.",
+    screen: "The screen on show when the event was logged: a route pattern such as /goals/:goalId, never a real id.",
+    engagement_ms: "Foreground time this event reports, in milliseconds. Summed per user, it is time in the app.",
+    source: "The `source` parameter: the paywall that was on screen (paywall, settings, resubscribe, day4, upgrade) on paywall events; blank or template on vision_created.",
+    origin: "The `from` parameter: where something was opened or used from (template_opened, cover_used, invite_shared).",
+    is_habit: "action_created: whether the action is a habit.",
+    measure: "milestone_created: what decides its progress (tasks, number, habit, untracked).",
+    first_open_at: "When the install first opened the app (the first_open_time user property, rounded to the hour by Analytics).",
+    entry_path: "How the account got in after onboarding: trial (the store's 7-day trial) or three_days (3 free days). Set once.",
+    widgets_installed: "Home screen widgets on the phone when the event was logged, comma-separated. Null on builds that don't report widgets.",
+    event_params: "All event parameters, as exported, for ad hoc reads of ones not pulled out as columns.",
+    user_properties: "All user properties, as exported."
+  }
+}
+
+WITH source AS (
+  SELECT *, _TABLE_SUFFIX AS table_suffix
+  FROM ${ref("events_*")}
+  WHERE platform IN ('IOS', 'ANDROID')
+),
+
+-- Days that already have their daily table: the intraday rows of those days
+-- are a partial copy and are dropped.
+daily_tables AS (
+  SELECT DISTINCT table_suffix
+  FROM source
+  WHERE NOT STARTS_WITH(table_suffix, 'intraday_')
+)
+
+SELECT
+  PARSE_DATE('%Y%m%d', event_date) AS event_date,
+  TIMESTAMP_MICROS(event_timestamp) AS event_at,
+  event_name,
+
+  user_pseudo_id,
+  user_id,
+  platform,
+  app_info.version AS app_version,
+  app_info.install_source AS install_source,
+  app_info.install_source IS NULL AS is_server_event,
+  STARTS_WITH(table_suffix, 'intraday_') AS is_intraday,
+  device.mobile_model_name AS device_model,
+  device.operating_system_version AS os_version,
+  device.language AS device_language,
+  NULLIF(NULLIF(geo.country, ''), '(not set)') AS country,
+  NULLIF(NULLIF(geo.region, ''), '(not set)') AS region,
+  NULLIF(NULLIF(geo.city, ''), '(not set)') AS city,
+  traffic_source.name AS first_campaign,
+  traffic_source.source AS first_traffic_source,
+  traffic_source.medium AS first_traffic_medium,
+
+  ${ga4.str("firebase_screen")} AS screen,
+  ${ga4.int("engagement_time_msec")} AS engagement_ms,
+  ${ga4.int("ga_session_id")} AS session_id,
+  ${ga4.int("ga_session_number")} AS session_number,
+
+  ${ga4.str("source")} AS source,
+  ${ga4.str("from")} AS origin,
+  ${ga4.str("template")} AS template,
+  ${ga4.str("item")} AS item,
+  ${ga4.str("tab")} AS tab,
+  ${ga4.str("target")} AS target,
+  ${ga4.str("kind")} AS kind,
+  ${ga4.str("plan")} AS plan,
+  ${ga4.str("reason")} AS reason,
+  ${ga4.str("result")} AS result,
+  ${ga4.str("step")} AS step,
+  ${ga4.int("index")} AS step_index,
+  ${ga4.str("measure")} AS measure,
+  ${ga4.str("is_habit")} = 'true' AS is_habit,
+  ${ga4.str("lapsed")} = 'true' AS is_lapsed,
+  ${ga4.str("three_days")} = 'true' AS three_days_offered,
+
+  TIMESTAMP_MILLIS(${ga4.userInt("first_open_time")}) AS first_open_at,
+  ${ga4.userStr("entry_path")} AS entry_path,
+  ${ga4.userStr("came_via_invite")} = 'true' AS came_via_invite,
+  IF(
+    EXISTS(SELECT 1 FROM UNNEST(user_properties) WHERE STARTS_WITH(key, 'widget_')),
+    ARRAY_TO_STRING(ARRAY(
+      SELECT SUBSTR(key, 8) FROM UNNEST(user_properties)
+      WHERE STARTS_WITH(key, 'widget_') AND value.string_value = 'true'
+      ORDER BY key), ','),
+    NULL) AS widgets_installed,
+
+  event_params,
+  user_properties
+FROM source
+WHERE NOT STARTS_WITH(table_suffix, 'intraday_')
+   OR SUBSTR(table_suffix, 10) NOT IN (SELECT table_suffix FROM daily_tables)

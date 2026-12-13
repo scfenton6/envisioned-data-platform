@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "One row per install that started onboarding: how far it got, whether it finished, and how long it took. The funnel by step is a count of furthest_step_index. Onboarding steps are logged from app 1.2.2; installs on older builds aren't here.",
   columns: {
     started_at: "First onboarding screen.",

@@ -1,0 +1,121 @@
+config {
+  type: "table",
+  description: "One row per install that took the 3 free days (from app 1.2.3): how it used each of the three days, whether the days are over, and whether it paid, during the 3 days or after. Days are 24 hour blocks from the start, not calendar days. Status and hours are as of the daily run that built the table.",
+  columns: {
+    started_at: "three_days_started: the 3 free days began.",
+    ends_at: "When the 3 days run out: 72 hours after the start.",
+    status: "in_progress (the 3 days aren't over) or ended.",
+    hours_since_start: "Hours from the start to the run that built the table.",
+    used_day_1: "Used the app in the first 24 hours.",
+    used_day_2: "Used the app in hours 24 to 48.",
+    used_day_3: "Used the app in hours 48 to 72.",
+    days_used: "How many of the three days they used the app on (0 to 3).",
+    minutes_in_three_days: "Time in the app during the 3 days.",
+    saw_day4_offer: "three_days_ended logged: the offer shown once the 3 days are over.",
+    sessions_after: "Sessions started after the 3 days ended.",
+    store_purchase_at: "First purchase completed on a paywall after the start, as the app saw it.",
+    first_paid_at: "First payment after the start, as RevenueCat reports it.",
+    converted_at: "The earlier of the two: when they first bought anything.",
+    converted_when: "during (within the 3 days), after (once they were over), or null (not yet).",
+    removed_app: "app_remove logged after the start. Android only: iOS never reports uninstalls."
+  },
+  assertions: {
+    uniqueKey: ["user_pseudo_id"],
+    nonNull: ["user_pseudo_id", "started_at", "status"]
+  }
+}
+
+WITH starts AS (
+  SELECT user_pseudo_id, MIN(event_at) AS started_at
+  FROM ${ref("int_events")}
+  WHERE event_name = 'three_days_started'
+  GROUP BY user_pseudo_id
+),
+
+events AS (
+  SELECT
+    s.user_pseudo_id,
+    s.started_at,
+    e.event_name,
+    e.event_at,
+    e.engagement_ms,
+    DIV(TIMESTAMP_DIFF(e.event_at, s.started_at, MICROSECOND), 86400000000) + 1 AS day
+  FROM starts AS s
+  JOIN ${ref("int_events")} AS e
+    ON e.user_pseudo_id = s.user_pseudo_id
+   AND e.event_at >= s.started_at
+),
+
+usage AS (
+  SELECT
+    user_pseudo_id,
+    LOGICAL_OR(day = 1 AND event_name IN ('user_engagement', 'session_start')) AS used_day_1,
+    LOGICAL_OR(day = 2 AND event_name IN ('user_engagement', 'session_start')) AS used_day_2,
+    LOGICAL_OR(day = 3 AND event_name IN ('user_engagement', 'session_start')) AS used_day_3,
+    ROUND(SUM(IF(day <= 3, IFNULL(engagement_ms, 0), 0)) / 60000, 1) AS minutes_in_three_days,
+    COUNTIF(day <= 3 AND event_name = 'vision_created') AS visions_created,
+    COUNTIF(day <= 3 AND event_name = 'milestone_created') AS milestones_created,
+    COUNTIF(day <= 3 AND event_name = 'action_created') AS actions_created,
+    COUNTIF(day <= 3 AND event_name = 'action_completed') AS actions_completed,
+    COUNTIF(day <= 3 AND event_name = 'check_in_recorded') AS check_ins,
+    COUNTIF(day <= 3 AND event_name = 'widget_opened') AS widget_opens,
+    COUNTIF(day <= 3 AND event_name = 'insights_tab_opened') AS insights_opens,
+    LOGICAL_OR(event_name = 'three_days_ended') AS saw_day4_offer,
+    COUNTIF(day > 3 AND event_name = 'session_start') AS sessions_after,
+    MIN(IF(event_name = 'paywall_purchase_completed', event_at, NULL)) AS store_purchase_at,
+    LOGICAL_OR(event_name = 'app_remove') AS removed_app,
+    MAX(event_at) AS last_seen_at
+  FROM events
+  GROUP BY user_pseudo_id
+),
+
+payments AS (
+  SELECT
+    s.user_pseudo_id,
+    MIN(IF(p.event_name IN ('purchase', 'rc_trial_start'), p.event_at, NULL)) AS first_paid_at
+  FROM starts AS s
+  JOIN ${ref("fct_payments")} AS p
+    ON p.user_pseudo_id = s.user_pseudo_id
+   AND p.event_at >= s.started_at
+  GROUP BY s.user_pseudo_id
+)
+
+SELECT
+  s.user_pseudo_id,
+  u.user_id,
+  u.platform,
+  u.country,
+  s.started_at,
+  TIMESTAMP_ADD(s.started_at, INTERVAL 72 HOUR) AS ends_at,
+  IF(CURRENT_TIMESTAMP() < TIMESTAMP_ADD(s.started_at, INTERVAL 72 HOUR), 'in_progress', 'ended') AS status,
+  TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), s.started_at, HOUR) AS hours_since_start,
+  us.used_day_1,
+  us.used_day_2,
+  us.used_day_3,
+  CAST(us.used_day_1 AS INT64) + CAST(us.used_day_2 AS INT64) + CAST(us.used_day_3 AS INT64) AS days_used,
+  us.minutes_in_three_days,
+  us.visions_created,
+  us.milestones_created,
+  us.actions_created,
+  us.actions_completed,
+  us.check_ins,
+  us.widget_opens,
+  us.insights_opens,
+  us.saw_day4_offer,
+  us.sessions_after,
+  us.store_purchase_at,
+  p.first_paid_at,
+  LEAST(IFNULL(us.store_purchase_at, p.first_paid_at), IFNULL(p.first_paid_at, us.store_purchase_at)) AS converted_at,
+  CASE
+    WHEN COALESCE(us.store_purchase_at, p.first_paid_at) IS NULL THEN NULL
+    WHEN LEAST(IFNULL(us.store_purchase_at, p.first_paid_at), IFNULL(p.first_paid_at, us.store_purchase_at))
+         < TIMESTAMP_ADD(s.started_at, INTERVAL 72 HOUR) THEN 'during'
+    ELSE 'after'
+  END AS converted_when,
+  u.subscription_status,
+  us.removed_app,
+  us.last_seen_at
+FROM starts AS s
+JOIN usage AS us USING (user_pseudo_id)
+LEFT JOIN payments AS p USING (user_pseudo_id)
+LEFT JOIN ${ref("dim_users")} AS u USING (user_pseudo_id)

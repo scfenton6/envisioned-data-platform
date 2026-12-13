@@ -1,6 +1,6 @@
 config {
-  type: "view",
-  description: "One row per store subscription (the store's original transaction): how it started, whether a trial converted, renewals, cancellation and its status now. Built from RevenueCat events, which begin on 2026-12-08: a subscription that started earlier is here only if it had an event since, and its start is then unknown (started_in_data is false). Status is as of the time the model is read.",
+  type: "table",
+  description: "One row per store subscription (the store's original transaction): how it started, whether a trial converted, renewals, cancellation and its status as of the daily run. Built from RevenueCat events, which begin on 2026-12-08: a subscription that started earlier is here only if it had an event since, and its start is then unknown (started_in_data is false). Status is as of the daily run that built the table.",
   columns: {
     subscription_id: "The store's original transaction id: the same for a subscription's trial, first payment and every renewal.",
     started_in_data: "Its first trial or payment is in the data. False for subscriptions that started before 2026-12-08: their start, trial and conversion are unknown.",
@@ -13,7 +13,7 @@ config {
     cancel_reason: "UNSUBSCRIBE (the user), BILLING_ERROR, ...",
     expired_at: "Access ended (RevenueCat's expiration event).",
     expires_at: "End of the current period, from the latest event.",
-    status: "Now: trial (in a free trial, will renew), active (paying, will renew), cancelled (auto-renew off, access until expires_at: the early warning), expired (no access: churned)."
+    status: "As of the daily run: trial (in a free trial, will renew), active (paying, will renew), cancelled (auto-renew off, access until expires_at: the early warning), expired (no access: churned)."
   },
   assertions: {
     uniqueKey: ["subscription_id"],

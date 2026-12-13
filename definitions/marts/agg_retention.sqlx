@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "Retention by install week: of the installs that first opened the app in a week, how many used it again N days after their first open, for N from 0 to 30. One row per install week, platform and day number. Each day number counts only the installs that have already lived through that day (eligible_users), so a young cohort shows its early days at once instead of being undercounted. Read it as the classic retention triangle. Only installs first opened since the export began (2026-11-29): earlier ones have no data for their first days.",
   columns: {
     cohort_week: "Monday of the week the installs first opened the app.",

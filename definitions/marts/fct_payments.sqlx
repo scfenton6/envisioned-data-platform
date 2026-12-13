@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "Subscription events of real users, one row per RevenueCat event: trial starts, payments, cancellations, expirations. Developer installs left out. An install with no app events in the export (say, a renewal for someone who stopped opening the app) is kept: it can't be a developer's build, which always logs from the app. Begins 2026-12-08.",
   columns: {
     is_first_payment: "A purchase that isn't a renewal: a trial conversion or a direct purchase."

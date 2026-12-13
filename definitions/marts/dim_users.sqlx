@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "One row per install of a real user: when they arrived, how far they got (onboarding, paywall, way in) and whether they pay. The grain is the install (user_pseudo_id), because builds before 1.2.3 never log the account; user_id is filled in where a later build has. Only installs seen in the export (from 2026-11-29).",
   columns: {
     user_pseudo_id: "The install.",
@@ -25,7 +25,7 @@ config {
     is_payer: "Has paid at least once since 2026-12-08. Payers from before then aren't known here.",
     last_cancelled_at: "Latest time auto-renew was turned off.",
     widgets_installed: "Home screen widgets on the phone at the last report.",
-    days_since_last_seen: "Whole days since the app last logged anything, as of the time the model is read.",
+    days_since_last_seen: "Whole days since the app last logged anything, as of the daily run that built the table.",
     is_churned: "Hasn't opened the app for churn_days (workflow_settings.yaml, 14) or more.",
     subscription_status: "Status of the install's latest subscription (fct_subscriptions): trial, active, cancelled, expired. Null when no subscription event is known (none since 2026-12-08)."
   },

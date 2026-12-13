@@ -29,15 +29,30 @@ Meta Ads (Data Transfer)─┘
                                            fct_paywall              first paywall, way in taken, next 24 hours
                                            fct_onboarding           furthest onboarding step, finished or not
                                            fct_subscriptions        one row per subscription: trial, paid, cancelled, status
+                                           fct_three_days           one row per 3 free days taken: use per day, paid or not
                                            agg_daily_kpis           the funnel per day and platform
                                            agg_daily_marketing      Meta spend beside installs, trials, payments
                                            agg_retention            install week x day number: who came back
                               checks       definitions/checks       run daily; fail on bad data
 ```
 
-Everything is a view: the export is a few MB a day, so a view costs nothing
-and is always current, including GA4's rewrites of the last 72 hours. Marts
-become tables only if they get slow.
+Staging and intermediate models are views: nobody reads them directly, so
+they cost nothing and are always current. The marts are tables, rebuilt in
+full by the daily run: they are what people and dashboards read, and as views
+they took several seconds per read, since every read recomputed the whole
+chain from raw events. A full rebuild also picks up GA4's rewrites of the
+last 72 hours and Meta's revisions without extra logic.
+
+### Scaling
+
+The whole export is about 25 MB (some 1.6 MB a day) and a full run takes
+under a minute, so nothing is incremental: an incremental model would add the
+late data problem (GA4 rewrites a day for 72 hours, Meta for days) and save
+nothing measurable. When a full run takes more than about ten minutes, or the
+export reaches tens of GB, `int_events` and `fct_user_days` would become
+incremental, partitioned by date, reprocessing the last 3 days on each run
+and merging on their unique keys, with a check that compares the last week
+against a full recompute.
 
 ### Decisions worth knowing
 

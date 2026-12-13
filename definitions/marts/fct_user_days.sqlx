@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "One row per install per day it used the app: how long, which screens, what it did. Retention and feature use are read from here. Days follow the export's reporting time zone.",
   columns: {
     day_number: "Days since the install first opened the app: 0 is the day of first open. Null when first open is unknown.",

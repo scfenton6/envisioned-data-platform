@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "Meta ad spend next to what the app saw that day, across platforms: cost per install, per trial, per payer. A day-level comparison, not attribution: Meta doesn't say which installs came from which ad, so the cost per X divides the day's spend by everything that day, ads or not. Meta days follow the ad account's time zone, app days the export's.",
   columns: {
     spend: "Meta spend that day, in `currency`.",

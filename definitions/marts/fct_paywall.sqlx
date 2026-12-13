@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "One row per install that reached a paywall: its first paywall, the way in it took (the store's 7-day trial, 3 free days, or neither), what it did in the 24 hours after, and whether it went on to pay.",
   columns: {
     first_paywall_at: "First paywall_viewed.",

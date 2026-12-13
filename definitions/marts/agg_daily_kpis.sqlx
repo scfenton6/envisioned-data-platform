@@ -1,5 +1,5 @@
 config {
-  type: "view",
+  type: "table",
   description: "The funnel per day, platform and country: new installs, how many got through onboarding and to the paywall, which way in they took, trials, payments, and active users. Each funnel step counts people on the day they first reached it, so a day's row is what happened that day, not a cohort. Days follow the export's reporting time zone. Country is where each person was first seen (dim_users.country), so all of one person's steps count under one country; null when unknown.",
   columns: {
     installs: "Installs that first opened the app that day (first_open).",

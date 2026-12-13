@@ -1,0 +1,17 @@
+config {
+  type: "assertion",
+  description: "Fails on any event name from real users in the last 7 days that isn't in the tracking plan (includes/tracking_plan.js): a release added or renamed an event and the plan and models haven't caught up. Developer builds are left out, so an event that's only being tried doesn't fire it."
+}
+
+WITH recent AS (
+  SELECT event_name FROM ${ref("int_events")}
+  WHERE event_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)
+  UNION ALL
+  SELECT event_name FROM ${ref("fct_payments")}
+  WHERE event_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)
+)
+
+SELECT event_name, COUNT(*) AS events
+FROM recent
+WHERE event_name NOT IN (${tracking_plan.allNames})
+GROUP BY event_name

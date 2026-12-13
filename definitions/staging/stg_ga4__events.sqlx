@@ -1,6 +1,10 @@
 config {
-  type: "view",
-  description: "One row per event from the iOS and Android apps, with the parameters the models use as columns. Daily tables, plus the intraday table for any day whose daily table hasn't landed yet. Web events are left out. Nothing is filtered on who sent an event: developer installs are flagged in int_installs and dropped from there on.",
+  type: "table",
+  bigquery: {
+    partitionBy: "event_date",
+    clusterBy: ["event_name", "user_pseudo_id"]
+  },
+  description: "One row per event from the iOS and Android apps, with the parameters the models use as columns. Daily tables, plus the intraday table for any day whose daily table hasn't landed yet. Web events are left out. Nothing is filtered on who sent an event: developer installs are flagged in int_installs and dropped from there on. A table, not a view: every model past it reads events, and as a view each of those reads went back to all the raw daily tables (BigQuery bills at least 10 MB per table a query touches), so the export is now read once per run.",
   columns: {
     event_date: "Day of the event, in the property's reporting time zone (as the export dates it).",
     event_at: "When the event happened (UTC).",

@@ -40,7 +40,12 @@ Staging and intermediate models are views: nobody reads them directly, so
 they cost nothing and are always current. The marts are tables, rebuilt in
 full by the daily run: they are what people and dashboards read, and as views
 they took several seconds per read, since every read recomputed the whole
-chain from raw events. A full rebuild also picks up GA4's rewrites of the
+chain from raw events. One staging model is a table too: `stg_ga4__events`,
+partitioned by date and clustered by event name. Everything reads events
+through it, and as a view each of those reads went back to every raw daily
+table, which BigQuery bills at no less than 10 MB each; as a table the export
+is read once per run, which matters since the run is scheduled every 3 hours
+to show today's numbers. A full rebuild also picks up GA4's rewrites of the
 last 72 hours and Meta's revisions without extra logic.
 
 ### Scaling
